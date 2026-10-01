@@ -14,7 +14,7 @@
 
     function draw(strokes: Strokes): string | undefined {
         if (strokes.length === 0) return;
-        return drawStrokes(strokes)?.toDataURL();
+        return drawStrokes(strokes).toDataURL();
     }
 </script>
 

@@ -23,9 +23,7 @@
         }
 
         session.infer(strokes).then((scores) => {
-            const keys = Array.from(scores.keys());
-            keys.sort((a, b) => scores[b] - scores[a]);
-            candidates = keys;
+            candidates = [...scores.keys()].sort((a, b) => scores[b] - scores[a]);
         });
     });
 </script>
