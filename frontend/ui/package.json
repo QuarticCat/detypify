@@ -8,7 +8,8 @@
         "postinstall": "node scripts/subset-font.ts"
     },
     "dependencies": {
-        "detypify-service": "workspace:*"
+        "detypify-service": "workspace:*",
+        "svelte-spa-router": "^5.1.1"
     },
     "devDependencies": {
         "@sveltejs/vite-plugin-svelte": "^7.3.0",

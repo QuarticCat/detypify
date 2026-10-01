@@ -7,7 +7,7 @@
         <AccordionItem>
             {#snippet header()}Can't find your symbol?{/snippet}
             <P>
-                Supported symbols are listed on the <A href="#symbols">Symbols</A> page. To recognize characters out of this
+                Supported symbols are listed on the <A href="#/symbols">Symbols</A> page. To recognize characters out of this
                 scope, consider giving <A href="https://shapecatcher.com/">shapecatcher</A> a try!
             </P>
         </AccordionItem>
