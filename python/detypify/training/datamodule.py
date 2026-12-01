@@ -4,16 +4,14 @@ from lightning import LightningDataModule
 from torch.utils.data import DataLoader, Dataset
 
 from detypify.config import DataSetName
-from detypify.data.datasets import RenderedDataset, get_rendered_dataset_splits
+from detypify.data.datasets import DatasetSplits, RenderedDataset, get_rendered_dataset_splits
 from detypify.data.paths import DEFAULT_DATA_PATHS, DataPaths
 
 
 class MathSymbolDataModule(LightningDataModule):
     """Build deterministic symbol splits and apply stage-specific image transforms."""
 
-    train_dataset: RenderedDataset
-    val_dataset: RenderedDataset
-    test_dataset: RenderedDataset
+    splits: DatasetSplits
 
     def __init__(
         self,
@@ -49,30 +47,20 @@ class MathSymbolDataModule(LightningDataModule):
 
     @override
     def setup(self, stage: str | None = None):
-        dataset, _ = get_rendered_dataset_splits(
-            self.dataset_names,
-            self.image_size,
-            paths=self.paths,
-        )
-
-        if stage == "fit" or stage is None:
-            self.train_dataset = dataset["train"]
-            self.val_dataset = dataset["val"]
-
-        if stage == "test" or stage is None:
-            self.test_dataset = dataset["test"]
+        if not hasattr(self, "splits"):
+            self.splits = get_rendered_dataset_splits(self.dataset_names, self.image_size, paths=self.paths)
 
     @override
     def train_dataloader(self):
-        return self._dataloader(self.train_dataset, shuffle=True, persistent_workers=self.num_workers > 0)
+        return self._dataloader(self.splits.train, shuffle=True, persistent_workers=self.num_workers > 0)
 
     @override
     def val_dataloader(self):
-        return self._dataloader(self.val_dataset, shuffle=False, persistent_workers=self.num_workers > 0)
+        return self._dataloader(self.splits.val, shuffle=False, persistent_workers=self.num_workers > 0)
 
     @override
     def test_dataloader(self):
-        return self._dataloader(self.test_dataset, shuffle=False, persistent_workers=False)
+        return self._dataloader(self.splits.test, shuffle=False, persistent_workers=False)
 
     def _dataloader(self, dataset: RenderedDataset, *, shuffle: bool, persistent_workers: bool):
         """Create a loader with the worker and memory settings shared by every split."""

@@ -42,6 +42,16 @@ class SplitArrays:
     labels: np.ndarray
 
 
+@dataclass(frozen=True, slots=True)
+class DatasetSplits:
+    """Deterministic train/test/validation splits and their shared sorted class list."""
+
+    train: RenderedDataset
+    test: RenderedDataset
+    val: RenderedDataset
+    classes: list[str]
+
+
 def load_raw_dataset(
     dataset_names: Sequence[DataSetName],
     paths: DataPaths = DEFAULT_DATA_PATHS,
@@ -237,7 +247,7 @@ def get_rendered_dataset_splits(
     dataset_names: Sequence[DataSetName],
     image_size: int,
     paths: DataPaths,
-) -> tuple[dict[str, RenderedDataset], list[str]]:
+) -> DatasetSplits:
     """Build deterministic train/test/validation datasets from mapped Polars rows."""
     import polars as pl
 
@@ -268,8 +278,9 @@ def get_rendered_dataset_splits(
         write_split_arrays(test_frame, test_dir)
         write_split_arrays(val_frame, val_dir)
 
-    return {
-        "train": RenderedDataset(train_dir, image_size),
-        "test": RenderedDataset(test_dir, image_size),
-        "val": RenderedDataset(val_dir, image_size),
-    }, classes
+    return DatasetSplits(
+        train=RenderedDataset(train_dir, image_size),
+        test=RenderedDataset(test_dir, image_size),
+        val=RenderedDataset(val_dir, image_size),
+        classes=classes,
+    )
