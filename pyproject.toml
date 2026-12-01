@@ -70,6 +70,7 @@ dev = [
 search-path = ["./python"]
 
 [tool.uv]
+preview-features = ["proxy-index"]
 # Select device kernels; also overrides PyTorch's ROCm version constraint.
 override-dependencies = [
   # GPU target: python/README.md#amd-rocm-installation
@@ -115,7 +116,14 @@ triton-rocm = [
 [[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
+artifact-base-url = "https://download-r2.pytorch.org/whl/"
 explicit = true
+
+[[tool.uv.proxy-index]]
+name = "sjtu-cpu"
+proxy-for = "pytorch-cpu"
+url = "https://mirror.sjtu.edu.cn/pytorch-wheels/cpu"
+artifact-base-url = "https://mirror.sjtu.edu.cn/pytorch-wheels/"
 
 [[tool.uv.index]]
 name = "pytorch-cu12"
@@ -125,7 +133,14 @@ explicit = true
 [[tool.uv.index]]
 name = "pytorch-cu13"
 url = "https://download.pytorch.org/whl/cu134"
+artifact-base-url = "https://download-r2.pytorch.org/whl/"
 explicit = true
+
+[[tool.uv.proxy-index]]
+name = "sjtu-cu13"
+proxy-for = "pytorch-cu13"
+url = "https://mirror.sjtu.edu.cn/pytorch-wheels/cu134"
+artifact-base-url = "https://mirror.sjtu.edu.cn/pytorch-wheels/"
 
 [[tool.uv.index]]
 name = "pytorch-rocm"
