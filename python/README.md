@@ -20,6 +20,44 @@ The commands below use `uv run --no-sync` to preserve the selected PyTorch
 environment. Run `uv sync --extra=<extra>` again after changing `pyproject.toml`
 or `uv.lock`.
 
+### AMD ROCm installation
+
+> [!NOTE]
+> A full ROCm installation is large. This project installs only the selected GPU
+> target's device kernels to reduce download and disk usage.
+
+Query the native GPU target:
+
+```bash
+env -u HSA_OVERRIDE_GFX_VERSION amdgpu-arch
+```
+
+In `pyproject.toml`, select a GPU/driver-compatible release via the `pytorch-rocm`
+index URL. Set the device target consistently in:
+
+- The `rocm-sdk-device-*` dependency.
+- The `device-*` extra in `tool.uv.override-dependencies`.
+- The `rocm-sdk-device-*` entry in `tool.uv.sources`.
+
+Use the selected PyTorch build's required SDK version and keep the existing
+SDK and `triton-rocm` source mappings.
+
+> [!NOTE]
+> **Radeon 680M:** the previously tested PyTorch ROCm 7.14 wheel lacks native gfx1035 support.
+> This compatibility path has not been validated with the default ROCm 10.0 index.
+> To reproduce the tested setup, select ROCm 7.14 in the index URL, set `gfx1030`
+> in all three entries, and enable the compatibility override:
+
+```bash
+export HSA_OVERRIDE_GFX_VERSION=10.3.0
+```
+
+Install after configuration:
+
+```bash
+uv lock && uv sync --locked --extra=rocm
+```
+
 ## Development
 
 Run these commands from the repository root.
@@ -66,6 +104,9 @@ UnicodeIt 0.7.5
     + python/detypify/assets/tex_to_typ_sup.yaml
 ```
 
+The supplementary table overrides automatic matches. A YAML `null` excludes
+a LaTeX label whose glyph has no suitable entry in the pinned Typst catalog.
+
 `infer.json` contains the trained class order. `contrib.json` contains all
 Typst aliases for the contribution UI.
 
@@ -84,12 +125,13 @@ does not create another dataset file.
 uv run --no-sync python/train.py
 ```
 
-The default is `mobilenet_v4_035`, 40 epochs, 224px input, and batch size 128.
+The default is `mobilenet_v5_035` (the project's [custom MobileNetV5](detypify/training/mobilenet_v5.py)
+with RMSNorm, MSFA, and a 0.35 channel multiplier), 40 epochs, 224px input, and batch size 128.
 Training creates deterministic train/test/validation Arrow caches and writes
 the run under:
 
 ```text
-build/train/mobilenet_v4_035/version_*/
+build/train/mobilenet_v5_035/version_*/
 ```
 
 Important outputs include:
@@ -106,8 +148,8 @@ To train more than one model:
 
 ```bash
 uv run --no-sync python/train.py \
-  --models mobilenet_v4_035 \
-  --models mobilenet_v4_050
+  --models mobilenet_v5_035 \
+  --models mobilenet_v5_050
 ```
 
 For a GPU, use the matching extra and optionally enable CUDA-friendly mixed
@@ -121,7 +163,7 @@ uv run --no-sync python/train.py --help
 
 ```bash
 uv run --no-sync python/test.py \
-  --ckpt-path build/train/mobilenet_v4_035/version_0/ckpts/last.ckpt
+  --ckpt-path build/train/mobilenet_v5_035/version_0/ckpts/last.ckpt
 ```
 
 Evaluation logs are written under:
@@ -133,3 +175,7 @@ build/train/_eval/existing_model/version_*/
 The checkpoint must be evaluated with the same dataset selection and symbol
 mapping used for training, because the sorted class order defines model output
 indices.
+
+MobileNetV5 checkpoints trained with BatchNorm cannot be loaded directly into the
+RMSNorm architecture: BatchNorm biases and running-statistic buffers are no longer
+present. Evaluate those checkpoints with the matching BatchNorm implementation.
