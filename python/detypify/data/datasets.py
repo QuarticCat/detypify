@@ -3,11 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import cached_property
 from itertools import pairwise
-from math import floor, isclose
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
-from detypify.config import DETERMINISTIC_SPLIT_SEED
 from detypify.data.paths import DEFAULT_DATA_PATHS
 from detypify.data.rendering import rasterize_strokes
 
@@ -20,7 +18,9 @@ if TYPE_CHECKING:
     from detypify.config import DataSetName
     from detypify.data.paths import DataPaths
 
-CACHE_FORMAT_VERSION = "numpy-mmap-splits-v1"
+SPLIT_RATIO = (0.8, 0.1, 0.1)
+MIN_SPLIT_CLASS_COUNT = 10
+CACHE_FORMAT_VERSION = "numpy-mmap-splits-v2"
 
 
 class RenderedSample(TypedDict):
@@ -93,8 +93,10 @@ def get_dataset_classes(
     return mapped.get_column("label").unique().sort().to_list()
 
 
-def _allocate_split_counts(sample_count: int, split_ratio: tuple[float, float, float]) -> tuple[int, int, int]:
+def allocate_split_counts(sample_count: int, split_ratio: tuple[float, float, float]) -> tuple[int, int, int]:
     """Round fractional split sizes while preserving the exact sample count."""
+    from math import floor
+
     exact_counts = [sample_count * ratio for ratio in split_ratio]
     counts = [floor(count) for count in exact_counts]
     remainder = sample_count - sum(counts)
@@ -104,45 +106,42 @@ def _allocate_split_counts(sample_count: int, split_ratio: tuple[float, float, f
     return counts[0], counts[1], counts[2]
 
 
-def _split_frame(
-    dataset: pl.DataFrame,
-    split_ratio: tuple[float, float, float],
-) -> dict[str, pl.DataFrame]:
-    """Shuffle and split each label partition independently."""
+def split_frame(dataset: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
+    """Shuffle and split each label partition into (train, test, val), keeping rare classes training-only."""
     import polars as pl
 
-    split_frames: dict[str, list[pl.DataFrame]] = {"train": [], "test": [], "val": []}
+    from detypify.config import DETERMINISTIC_SPLIT_SEED
+
+    train_frames: list[pl.DataFrame] = []
+    rare_frames: list[pl.DataFrame] = []
+    test_frames: list[pl.DataFrame] = []
+    val_frames: list[pl.DataFrame] = []
     for partition in dataset.partition_by("label"):
+        # Labels too small to reliably reach both evaluation splits remain training-only.
+        if len(partition) < MIN_SPLIT_CLASS_COUNT:
+            rare_frames.append(partition)
+            continue
         shuffled = partition.sample(fraction=1.0, shuffle=True, seed=DETERMINISTIC_SPLIT_SEED)
-        train_count, test_count, val_count = _allocate_split_counts(len(shuffled), split_ratio)
-        split_frames["train"].append(shuffled.head(train_count))
-        split_frames["test"].append(shuffled.slice(train_count, test_count))
-        split_frames["val"].append(shuffled.tail(val_count))
+        train_count, test_count, val_count = allocate_split_counts(len(shuffled), SPLIT_RATIO)
+        train_frames.append(shuffled.head(train_count))
+        test_frames.append(shuffled.slice(train_count, test_count))
+        val_frames.append(shuffled.tail(val_count))
 
-    empty = dataset.clear()
-    return {name: pl.concat(frames) if frames else empty for name, frames in split_frames.items()}
-
-
-def _validate_split_ratio(split_ratio: tuple[float, float, float]) -> None:
-    if any(ratio < 0 for ratio in split_ratio) or not isclose(sum(split_ratio), 1.0):
-        msg = "split_ratio must contain non-negative values that sum to 1"
-        raise ValueError(msg)
-    if split_ratio[1] == 0 or split_ratio[2] == 0:
-        msg = "test and validation split ratios must be greater than 0"
-        raise ValueError(msg)
+    return (
+        pl.concat([*train_frames, *rare_frames]),
+        pl.concat(test_frames),
+        pl.concat(val_frames),
+    )
 
 
-def split_cache_key(
-    mapped: pl.DataFrame,
-    dataset_names: Sequence[DataSetName],
-    split_ratio: tuple[float, float, float],
-    min_split_class_count: int,
-) -> str:
+def split_cache_key(mapped: pl.DataFrame, dataset_names: Sequence[DataSetName]) -> str:
     """Fingerprint mapped content and split parameters into a cache directory name."""
     from hashlib import blake2b
 
+    from detypify.config import DETERMINISTIC_SPLIT_SEED
+
     hasher = blake2b(digest_size=16)
-    hasher.update(f"{CACHE_FORMAT_VERSION}|{DETERMINISTIC_SPLIT_SEED}|{min_split_class_count}|{split_ratio}|".encode())
+    hasher.update(f"{CACHE_FORMAT_VERSION}|{DETERMINISTIC_SPLIT_SEED}|{MIN_SPLIT_CLASS_COUNT}|{SPLIT_RATIO}|".encode())
     hasher.update(mapped.hash_rows(seed=DETERMINISTIC_SPLIT_SEED).to_numpy())
     prefix = "+".join(sorted(set(dataset_names)))
     return f"{prefix}-{hasher.hexdigest()}"
@@ -238,15 +237,10 @@ def get_rendered_dataset_splits(
     dataset_names: Sequence[DataSetName],
     image_size: int,
     paths: DataPaths,
-    split_ratio: tuple[float, float, float] = (0.8, 0.1, 0.1),
-    min_split_class_count: int | None = None,
 ) -> tuple[dict[str, RenderedDataset], list[str]]:
     """Build deterministic train/test/validation datasets from mapped Polars rows."""
-    from math import ceil
-
     import polars as pl
 
-    _validate_split_ratio(split_ratio)
     mapped = map_raw_dataset(dataset_names, paths=paths)
     if mapped.is_empty():
         msg = (
@@ -263,32 +257,16 @@ def get_rendered_dataset_splits(
         pl.col("label").replace_strict(label_to_index, return_dtype=pl.UInt32),
     )
 
-    _, test_ratio, val_ratio = split_ratio
-    if min_split_class_count is None:
-        min_split_class_count = max(2, ceil(1 / test_ratio), ceil(1 / val_ratio))
-    cache_key = split_cache_key(mapped, dataset_names, split_ratio, min_split_class_count)
-    cache_dir = paths.dataset_splits_dir / cache_key
+    cache_dir = paths.dataset_splits_dir / split_cache_key(mapped, dataset_names)
     train_dir = cache_dir / "train"
     test_dir = cache_dir / "test"
     val_dir = cache_dir / "val"
 
     if not cache_dir.is_dir():
-        # Labels too small to reliably reach both evaluation splits remain training-only.
-        label_counts = mapped.group_by("label").len()
-        rare_labels = label_counts.filter(pl.col("len") < min_split_class_count).get_column("label")
-        if 0 < len(rare_labels) < len(label_counts):
-            rare = mapped.filter(pl.col("label").is_in(rare_labels))
-            mapped = mapped.filter(~pl.col("label").is_in(rare_labels))
-        else:
-            rare = mapped.clear()
-
-        splits = _split_frame(mapped, split_ratio)
-        if not rare.is_empty():
-            splits["train"] = pl.concat([splits["train"], rare])
-
-        write_split_arrays(splits["train"], train_dir)
-        write_split_arrays(splits["test"], test_dir)
-        write_split_arrays(splits["val"], val_dir)
+        train_frame, test_frame, val_frame = split_frame(mapped)
+        write_split_arrays(train_frame, train_dir)
+        write_split_arrays(test_frame, test_dir)
+        write_split_arrays(val_frame, val_dir)
 
     return {
         "train": RenderedDataset(train_dir, image_size),
