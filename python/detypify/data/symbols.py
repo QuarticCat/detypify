@@ -21,12 +21,18 @@ def get_tex_typ_map() -> dict[str, TypstSymInfo]:
     char_to_typ = {s.char: s for s in typ_sym_info}
     tex_to_typ = {latex: char_to_typ[char] for latex, char in REPLACEMENTS if len(char) == 1 and char in char_to_typ}
 
-    # The small manual table fills dataset-specific aliases and corrects visually distinct variants.
+    # The manual table adds aliases, corrects variants, and excludes unsupported glyphs with null.
     mapping_path = resources.files("detypify") / "assets" / "tex_to_typ_sup.yaml"
     with mapping_path.open("rb") as f:
-        manual_mapping = decode(f.read(), type=dict[str, str])
+        manual_mapping = decode(f.read(), type=dict[str, str | None])
+
+    # Exclusions also take precedence over UnicodeIt's automatic matches.
     name_to_typ = {name: info for info in typ_sym_info for name in info.names}
-    tex_to_typ.update({latex: name_to_typ[name] for latex, name in manual_mapping.items()})
+    for latex, name in manual_mapping.items():
+        if name is None:
+            tex_to_typ.pop(latex, None)
+        else:
+            tex_to_typ[latex] = name_to_typ[name]
     return tex_to_typ
 
 

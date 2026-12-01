@@ -66,6 +66,9 @@ UnicodeIt 0.7.5
     + python/detypify/assets/tex_to_typ_sup.yaml
 ```
 
+The supplementary table overrides automatic matches. A YAML `null` excludes
+a LaTeX label whose glyph has no suitable entry in the pinned Typst catalog.
+
 `infer.json` contains the trained class order. `contrib.json` contains all
 Typst aliases for the contribution UI.
 
