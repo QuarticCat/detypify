@@ -1,6 +1,7 @@
 from typing import cast, override
 
 from lightning import LightningDataModule
+from torch import float32
 from torch.utils.data import DataLoader, Dataset
 
 from detypify.config import DataSetName
@@ -21,7 +22,6 @@ class MathSymbolDataModule(LightningDataModule):
         dataset_names: tuple[DataSetName, ...],
         paths: DataPaths = DEFAULT_DATA_PATHS,
     ):
-        from torch import float32 as t_float32
         from torchvision.transforms import v2
 
         super().__init__()
@@ -31,18 +31,12 @@ class MathSymbolDataModule(LightningDataModule):
         self.dataset_names = dataset_names
         self.paths = paths
 
-        # Keep cached samples as uint8 and move augmentation to batched tensors after device transfer.
-        self.eval_transform = v2.Compose([v2.ToImage(), v2.ToDtype(dtype=t_float32, scale=True)])
-        self.train_transform = v2.Compose(
-            [
-                v2.ToImage(),
-                v2.RandomAffine(
-                    degrees=10,  # type: ignore[arg-type]
-                    translate=(0.1, 0.1),
-                    shear=10,
-                ),
-                v2.ToDtype(dtype=t_float32, scale=True),
-            ]
+        # Keep cached samples as uint8 and apply augmentation on GPU after batch transfer.
+        # Note: v2.RandomAffine on a 4D batch shares one random transform across the batch.
+        self.train_augment = v2.RandomAffine(
+            degrees=(-10, 10),
+            translate=(0.1, 0.1),
+            shear=10,
         )
 
     @override
@@ -76,14 +70,11 @@ class MathSymbolDataModule(LightningDataModule):
     @override
     def on_after_batch_transfer(self, batch, dataloader_idx):
         """Convert uint8 images to model inputs, augmenting training batches only."""
-        if isinstance(batch, dict) and self.trainer:
-            from lightning.pytorch.trainer.states import RunningStage
-
-            original_images = batch["image"].unsqueeze(1)
-            match self.trainer.state.stage:
-                case RunningStage.TRAINING:
-                    batch["image"] = self.train_transform(original_images)
-                case _:
-                    batch["image"] = self.eval_transform(original_images)
-
+        # Lightning's ModelSummary passes model.example_input_array (a raw Tensor) through this hook.
+        if not isinstance(batch, dict):
+            return batch
+        images = batch["image"].unsqueeze(1)
+        if self.trainer and self.trainer.training:
+            images = self.train_augment(images)
+        batch["image"] = images.to(float32).div_(255.0)
         return batch
