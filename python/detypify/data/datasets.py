@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-from hashlib import blake2b
-from json import dumps
+from dataclasses import dataclass
+from functools import cached_property
+from itertools import pairwise
 from math import floor, isclose
-from os import getpid
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
-from detypify.config import DETERMINISTIC_SPLIT_SEED, DataSetName
-from detypify.data.paths import DEFAULT_DATA_PATHS, DataPaths
+from detypify.config import DETERMINISTIC_SPLIT_SEED
+from detypify.data.paths import DEFAULT_DATA_PATHS
 from detypify.data.rendering import rasterize_strokes
 
 if TYPE_CHECKING:
@@ -17,68 +17,29 @@ if TYPE_CHECKING:
     import numpy as np
     import polars as pl
 
+    from detypify.config import DataSetName
+    from detypify.data.paths import DataPaths
+
+CACHE_FORMAT_VERSION = "numpy-mmap-splits-v1"
+
 
 class RenderedSample(TypedDict):
     image: np.ndarray
     label: int
 
 
-SPLIT_ARRAYS = ("points", "stroke_offsets", "sample_offsets", "labels")
-"""Files of a split cache directory. Strokes are stored CSR-style: ``points`` holds every (x, y) pair, stroke ``j``
-is ``points[stroke_offsets[j]:stroke_offsets[j + 1]]`` and sample ``i`` owns strokes
-``sample_offsets[i]:sample_offsets[i + 1]``."""
+@dataclass(frozen=True, slots=True)
+class SplitArrays:
+    """CSR-packed stroke arrays and labels for one dataset split.
 
-
-class RenderedDataset:
-    """A map-style dataset over memory-mapped stroke arrays that rasterizes samples on demand.
-
-    Every process maps the same ``.npy`` files, so DataLoader workers share the OS page cache instead of each holding
-    a private copy of the split.
+    ``points`` holds every ``(x, y)`` pair, stroke ``j`` is ``points[stroke_offsets[j]:stroke_offsets[j + 1]]``,
+    and sample ``i`` owns strokes ``sample_offsets[i]:sample_offsets[i + 1]``.
     """
 
-    def __init__(self, directory: str, image_size: int) -> None:
-        import numpy as np
-
-        self.directory = directory
-        self.image_size = image_size
-        self.sample_count = len(np.load(Path(directory) / "labels.npy", mmap_mode="r"))
-        self._arrays: dict[str, np.ndarray] | None = None
-
-    def _open(self) -> dict[str, np.ndarray]:
-        # Each process (main or DataLoader worker) maps the files on first access.
-        if self._arrays is None:
-            import numpy as np
-
-            directory = Path(self.directory)
-            self._arrays = {name: np.load(directory / f"{name}.npy", mmap_mode="r") for name in SPLIT_ARRAYS}
-        return self._arrays
-
-    def __len__(self) -> int:
-        return self.sample_count
-
-    def strokes(self, index: int) -> list[np.ndarray]:
-        """Strokes of one sample as read-only ``(points, 2)`` float32 views into the memory map."""
-        import numpy as np
-
-        arrays = self._open()
-        first, last = arrays["sample_offsets"][index], arrays["sample_offsets"][index + 1]
-        offsets = arrays["stroke_offsets"][first : last + 1]
-        points = arrays["points"][offsets[0] : offsets[-1]]
-        return np.split(points, offsets[1:-1] - offsets[0])
-
-    def __getitem__(self, index: int) -> RenderedSample:
-        arrays = self._open()
-        return {"image": rasterize_strokes(self.strokes(index), self.image_size), "label": int(arrays["labels"][index])}
-
-    def __getstate__(self) -> dict[str, object]:
-        """Never pickle the memory maps; each worker maps the files itself."""
-        state = self.__dict__.copy()
-        state["_arrays"] = None
-        return state
-
-
-def _dataset_name_values(dataset_names: tuple[DataSetName, ...]) -> list[str]:
-    return [dataset_name.value for dataset_name in dataset_names]
+    points: np.ndarray
+    stroke_offsets: np.ndarray
+    sample_offsets: np.ndarray
+    labels: np.ndarray
 
 
 def load_raw_dataset(
@@ -171,66 +132,106 @@ def _validate_split_ratio(split_ratio: tuple[float, float, float]) -> None:
         raise ValueError(msg)
 
 
-def _split_cache_key(
+def split_cache_key(
     mapped: pl.DataFrame,
     dataset_names: Sequence[DataSetName],
     split_ratio: tuple[float, float, float],
     min_split_class_count: int,
 ) -> str:
-    """Fingerprint both mapped content and every option that changes split membership."""
-    row_hashes = mapped.hash_rows(seed=DETERMINISTIC_SPLIT_SEED)
-    content_hash = blake2b(row_hashes.to_numpy().tobytes(), digest_size=16).hexdigest()
-    payload = dumps(
-        {
-            "content_hash": content_hash,
-            "dataset_names": _dataset_name_values(tuple(dataset_names)),
-            "min_split_class_count": min_split_class_count,
-            "sample_count": len(mapped),
-            "split_ratio": split_ratio,
-            "stage": "numpy-mmap-splits-v1",
-        },
-        separators=(",", ":"),
-        sort_keys=True,
-    )
-    return blake2b(payload.encode(), digest_size=16).hexdigest()
+    """Fingerprint mapped content and split parameters into a cache directory name."""
+    from hashlib import blake2b
+
+    hasher = blake2b(digest_size=16)
+    hasher.update(f"{CACHE_FORMAT_VERSION}|{DETERMINISTIC_SPLIT_SEED}|{min_split_class_count}|{split_ratio}|".encode())
+    hasher.update(mapped.hash_rows(seed=DETERMINISTIC_SPLIT_SEED).to_numpy())
+    prefix = "+".join(sorted(set(dataset_names)))
+    return f"{prefix}-{hasher.hexdigest()}"
 
 
-def _write_split_cache(frame: pl.DataFrame, directory: Path) -> None:
-    """Atomically materialize a split as memory-mappable ``.npy`` arrays if it is not cached (see SPLIT_ARRAYS)."""
-    import shutil
-
+def write_split_arrays(frame: pl.DataFrame, directory: Path) -> None:
+    """Materialize a split as memory-mappable CSR ``.npy`` arrays."""
     import numpy as np
     import polars as pl
 
-    if directory.is_dir():
-        return
     strokes = frame.get_column("strokes")
     # Empty lists vanish instead of becoming null rows, so lengths and flattened values stay consistent.
     flat_strokes = strokes.explode(empty_as_null=False)  # one row per stroke
     flat_points = flat_strokes.explode(empty_as_null=False)  # one row per point
-    coords = flat_points.cast(pl.List(pl.Float32)).explode(empty_as_null=False).to_numpy()
-    if coords.size != 2 * len(flat_points):
-        msg = "every stroke point must have exactly two coordinates"
-        raise ValueError(msg)
-    arrays = {
-        "points": coords.reshape(-1, 2).astype(np.float32, copy=False),
-        "stroke_offsets": np.concatenate([[0], np.cumsum(flat_strokes.list.len().to_numpy())]).astype(np.int64),
-        "sample_offsets": np.concatenate([[0], np.cumsum(strokes.list.len().to_numpy())]).astype(np.int64),
-        "labels": frame.get_column("label").to_numpy().astype(np.uint32),
-    }
 
-    temp_dir = directory.with_name(f".{directory.name}.{getpid()}.tmp")
-    temp_dir.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(parents=True, exist_ok=True)
+    np.save(directory / "points.npy", flat_points.cast(pl.Array(pl.Float32, 2)).to_numpy())
+    np.save(
+        directory / "stroke_offsets.npy",
+        np.cumulative_sum(flat_strokes.list.len().to_numpy(), dtype=np.int64, include_initial=True),
+    )
+    np.save(
+        directory / "sample_offsets.npy",
+        np.cumulative_sum(strokes.list.len().to_numpy(), dtype=np.int64, include_initial=True),
+    )
+    np.save(directory / "labels.npy", frame.get_column("label").to_numpy())
+
+
+def load_split_arrays(directory: Path) -> SplitArrays:
+    """Memory-map all CSR split arrays from ``directory`` read-only."""
+    import numpy as np
+
     try:
-        for name, array in arrays.items():
-            np.save(temp_dir / f"{name}.npy", np.ascontiguousarray(array))
-        temp_dir.replace(directory)
-    except OSError:
-        # Another process may have published the same split first; its copy is identical.
-        if not directory.is_dir():
-            raise
-    finally:
-        shutil.rmtree(temp_dir, ignore_errors=True)
+        return SplitArrays(
+            points=np.load(directory / "points.npy", mmap_mode="r"),
+            stroke_offsets=np.load(directory / "stroke_offsets.npy", mmap_mode="r"),
+            sample_offsets=np.load(directory / "sample_offsets.npy", mmap_mode="r"),
+            labels=np.load(directory / "labels.npy", mmap_mode="r"),
+        )
+    except (EOFError, OSError, ValueError) as exc:
+        msg = f"Unable to load split cache at {directory}; cache may be broken, remove it and rerun"
+        raise RuntimeError(msg) from exc
+
+
+def sample_strokes(arrays: SplitArrays, index: int) -> list[np.ndarray]:
+    """Decode one sample's strokes as read-only ``(points, 2)`` float32 views."""
+    first, last = arrays.sample_offsets[index], arrays.sample_offsets[index + 1]
+    offsets = arrays.stroke_offsets[first : last + 1]
+    return [arrays.points[start:end] for start, end in pairwise(offsets)]
+
+
+class RenderedDataset:
+    """Map-style dataset over memory-mapped split arrays that rasterizes samples on demand.
+
+    Every process maps the same ``.npy`` files lazily on first access, so DataLoader workers share the OS page cache
+    instead of each holding a private copy of the split.
+    """
+
+    def __init__(self, directory: Path | str, image_size: int) -> None:
+        import numpy as np
+
+        self.directory = Path(directory)
+        self.image_size = image_size
+        try:
+            self.sample_count = len(np.load(self.directory / "labels.npy", mmap_mode="r"))
+        except (EOFError, OSError, ValueError) as exc:
+            msg = f"Unable to load split cache at {self.directory}; cache may be broken, remove it and rerun"
+            raise RuntimeError(msg) from exc
+
+    @cached_property
+    def arrays(self) -> SplitArrays:
+        return load_split_arrays(self.directory)
+
+    def __len__(self) -> int:
+        return self.sample_count
+
+    def strokes(self, index: int) -> list[np.ndarray]:
+        """Return one sample's strokes as read-only ``(points, 2)`` float32 views."""
+        return sample_strokes(self.arrays, index)
+
+    def __getitem__(self, index: int) -> RenderedSample:
+        return {
+            "image": rasterize_strokes(self.strokes(index), self.image_size),
+            "label": int(self.arrays.labels[index]),
+        }
+
+    def __getstate__(self) -> dict[str, object]:
+        """Never pickle memory maps; each worker maps the files on first access."""
+        return {"directory": self.directory, "image_size": self.image_size, "sample_count": self.sample_count}
 
 
 def get_rendered_dataset_splits(
@@ -265,25 +266,32 @@ def get_rendered_dataset_splits(
     _, test_ratio, val_ratio = split_ratio
     if min_split_class_count is None:
         min_split_class_count = max(2, ceil(1 / test_ratio), ceil(1 / val_ratio))
-    cache_key = _split_cache_key(mapped, dataset_names, split_ratio, min_split_class_count)
+    cache_key = split_cache_key(mapped, dataset_names, split_ratio, min_split_class_count)
+    cache_dir = paths.dataset_splits_dir / cache_key
+    train_dir = cache_dir / "train"
+    test_dir = cache_dir / "test"
+    val_dir = cache_dir / "val"
 
-    # Labels too small to reliably reach both evaluation splits remain training-only.
-    label_counts = mapped.group_by("label").len()
-    rare_labels = label_counts.filter(pl.col("len") < min_split_class_count).get_column("label")
-    if 0 < len(rare_labels) < len(label_counts):
-        rare = mapped.filter(pl.col("label").is_in(rare_labels))
-        mapped = mapped.filter(~pl.col("label").is_in(rare_labels))
-    else:
-        rare = mapped.clear()
+    if not cache_dir.is_dir():
+        # Labels too small to reliably reach both evaluation splits remain training-only.
+        label_counts = mapped.group_by("label").len()
+        rare_labels = label_counts.filter(pl.col("len") < min_split_class_count).get_column("label")
+        if 0 < len(rare_labels) < len(label_counts):
+            rare = mapped.filter(pl.col("label").is_in(rare_labels))
+            mapped = mapped.filter(~pl.col("label").is_in(rare_labels))
+        else:
+            rare = mapped.clear()
 
-    splits = _split_frame(mapped, split_ratio)
-    if not rare.is_empty():
-        splits["train"] = pl.concat([splits["train"], rare])
+        splits = _split_frame(mapped, split_ratio)
+        if not rare.is_empty():
+            splits["train"] = pl.concat([splits["train"], rare])
 
-    rendered = {}
-    for name, frame in splits.items():
-        # Rasterization stays lazy; only compact vector strokes and labels are cached here.
-        split_dir = paths.dataset_splits_dir / cache_key / name
-        _write_split_cache(frame, split_dir)
-        rendered[name] = RenderedDataset(str(split_dir), image_size)
-    return rendered, classes
+        write_split_arrays(splits["train"], train_dir)
+        write_split_arrays(splits["test"], test_dir)
+        write_split_arrays(splits["val"], val_dir)
+
+    return {
+        "train": RenderedDataset(train_dir, image_size),
+        "test": RenderedDataset(test_dir, image_size),
+        "val": RenderedDataset(val_dir, image_size),
+    }, classes
