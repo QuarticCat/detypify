@@ -39,7 +39,8 @@ def rasterize_strokes(strokes: Strokes | Sequence[np.ndarray], output_size: int)
     lengths = [len(a) for a in stroke_arrays]
     split_indices = np.cumsum(lengths)[:-1]
     normalized_strokes = np.split(all_points.astype(np.int32), split_indices)
-    normalized_strokes = [stroke for stroke in normalized_strokes if len(stroke) > 1]
+    # A single vertex has no segment; duplicate it to draw the same round cap as a zero-length stroke.
+    normalized_strokes = [np.repeat(stroke, 2, axis=0) if len(stroke) == 1 else stroke for stroke in normalized_strokes]
 
     canvas = np.zeros((output_size, output_size), dtype=np.uint8)
     if normalized_strokes:
