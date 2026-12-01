@@ -1,18 +1,41 @@
-# Supplementary visual corrections for UnicodeIt mappings.
+# Match the shape and size of the source package's symbols.
 \blacksquare: square.filled
+\blacktriangleleft: triangle.filled.l
+\blacktriangleright: triangle.filled.r
 \diamond: diamond.stroked
 \diamondsuit: suit.diamond.stroked
-\digamma: digamma
-\epsilon: epsilon.alt
 \heartsuit: suit.heart.stroked
 \iff: arrow.l.r.double.long
 \square: square.stroked
+\uranus: uranus
+
+# Distinguish straight, curved, single, and double lines in relations.
+\eqcolon: eq.colon
+\gneq: gt.neq
+\lneq: lt.neq
+\perp: perp
+\preceq: prec.eq
+\subseteqq: subset.equiv
+\subsetneqq: subset.nequiv
+\succeq: succ.eq
+\supseteqq: supset.equiv
+\supsetneqq: supset.nequiv
+
+# Detexify's upgreek font aliases the rho and sigma variants to the ordinary forms.
+\backepsilon: epsilon.alt.rev
+\digamma: digamma
+\epsilon: epsilon.alt
 \upepsilon: epsilon.alt
 \upvarepsilon: epsilon
+\upvarrho: rho
+\upvarsigma: sigma
 
-# Dataset aliases missing from UnicodeIt.
-\--: dash.en
-\---: dash.em
+# Detexify renders a discretionary hyphen followed by one, two, or three literal hyphens.
+\--: hyph
+\---: dash.en
+\----: dash.em
+
+# Dataset aliases missing from UnicodeIt or the eligible single-character matches.
 \EUR: euro
 \Earth: earth.alt
 \O: emptyset
@@ -31,7 +54,7 @@
 \aleph: aleph
 \ast: ast.op
 \blacklozenge: lozenge.filled
-\centerdot: dot.op
+\centerdot: square.filled.tiny
 \dag: dagger
 \ddag: dagger.double
 \dots: dots.h
@@ -43,11 +66,8 @@
 \hbar: planck
 \hslash: planck
 \langle: chevron.l
-\leadsto: arrow.r.squiggly
+\leadsto: arrow.r.wave
 \mathellipsis: dots.h
-\mathscr{I}: Im
-\ngeqq: gt.eq.not
-\nleqq: lt.eq.not
 \not\approx: approx.not
 \not\equiv: eq.triple.not
 \not\sim: tilde.not
@@ -60,7 +80,6 @@
 \shortparallel: parallel
 \smallsetminus: without
 \smile: smile
-\smiley: smile
 \star: star.op
 \textasciicircum: caret
 \textasciitilde: tilde.op
@@ -102,7 +121,7 @@
 \textparagraph: pilcrow
 \textperiodcentered: dot.c
 \textpeso: peso.philippine
-\textphi: phi
+\textphi: phi.alt
 \textpm: plus.minus
 \textquestiondown: quest.inv
 \textquotedblleft: quote.l.double
@@ -126,3 +145,20 @@
 \varsubsetneqq: subset.nequiv
 \varsupsetneq: supset.neq
 \varsupsetneqq: supset.nequiv
+
+# These slanted and double-line comparisons have no exact catalog entry.
+\eqslantgtr: null
+\eqslantless: null
+\gtreqqless: null
+\lesseqqgtr: null
+
+# Negating the whole relation differs from striking through only the equality line.
+\ngeqslant: null
+\nleqslant: null
+\npreceq: null
+\nsubseteqq: null
+\nsucceq: null
+\nsupseteqq: null
+
+# UnicodeIt maps script I to the black-letter imaginary-part symbol.
+\mathcal{I}: null
