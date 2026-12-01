@@ -47,6 +47,7 @@ rocm = [
 
 [dependency-groups]
 dev = [
+  "google-colab-cli>=0.8.0",
   # for data wrangler
   "ipykernel>=7.4.0",
   "matplotlib>=3.11.2",
