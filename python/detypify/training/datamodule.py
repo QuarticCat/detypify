@@ -64,17 +64,17 @@ class MathSymbolDataModule(LightningDataModule):
 
     @override
     def train_dataloader(self):
-        return self._dataloader(self.train_dataset, shuffle=True)
+        return self._dataloader(self.train_dataset, shuffle=True, persistent_workers=self.num_workers > 0)
 
     @override
     def val_dataloader(self):
-        return self._dataloader(self.val_dataset, shuffle=False)
+        return self._dataloader(self.val_dataset, shuffle=False, persistent_workers=self.num_workers > 0)
 
     @override
     def test_dataloader(self):
-        return self._dataloader(self.test_dataset, shuffle=False)
+        return self._dataloader(self.test_dataset, shuffle=False, persistent_workers=False)
 
-    def _dataloader(self, dataset: RenderedDataset, *, shuffle: bool):
+    def _dataloader(self, dataset: RenderedDataset, *, shuffle: bool, persistent_workers: bool):
         """Create a loader with the worker and memory settings shared by every split."""
         return DataLoader(
             cast("Dataset", dataset),
@@ -82,7 +82,7 @@ class MathSymbolDataModule(LightningDataModule):
             shuffle=shuffle,
             num_workers=self.num_workers,
             pin_memory=True,
-            persistent_workers=self.num_workers > 0,
+            persistent_workers=persistent_workers,
         )
 
     @override
