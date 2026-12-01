@@ -4,7 +4,7 @@ from lightning import LightningDataModule
 from torch.utils.data import DataLoader, Dataset
 
 from detypify.config import DataSetName
-from detypify.data.datasets import RenderedDataset, get_rendered_dataset_splits, load_raw_dataset
+from detypify.data.datasets import RenderedDataset, get_rendered_dataset_splits
 from detypify.data.paths import DEFAULT_DATA_PATHS, DataPaths
 
 
@@ -46,10 +46,6 @@ class MathSymbolDataModule(LightningDataModule):
                 v2.ToDtype(dtype=t_float32, scale=True),
             ]
         )
-
-    @override
-    def prepare_data(self):
-        load_raw_dataset(self.dataset_names, self.paths)
 
     @override
     def setup(self, stage: str | None = None):

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from functools import cache
 from hashlib import blake2b
 from json import dumps
 from math import floor, isclose
@@ -11,7 +10,6 @@ from typing import TYPE_CHECKING, TypedDict
 from detypify.config import DETERMINISTIC_SPLIT_SEED, DataSetName
 from detypify.data.paths import DEFAULT_DATA_PATHS, DataPaths
 from detypify.data.rendering import rasterize_strokes
-from detypify.data.symbols import get_tex_to_char
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -83,9 +81,11 @@ def _dataset_name_values(dataset_names: tuple[DataSetName, ...]) -> list[str]:
     return [dataset_name.value for dataset_name in dataset_names]
 
 
-@cache
-def _load_raw_dataset_cached(dataset_names: tuple[DataSetName, ...], paths: DataPaths) -> pl.DataFrame:
-    """Read the locally converted raw Parquet file."""
+def load_raw_dataset(
+    dataset_names: Sequence[DataSetName],
+    paths: DataPaths = DEFAULT_DATA_PATHS,
+) -> pl.DataFrame:
+    """Load the raw Parquet dataset and filter by source."""
     import polars as pl
 
     if not paths.data_parquet.is_file():
@@ -93,26 +93,17 @@ def _load_raw_dataset_cached(dataset_names: tuple[DataSetName, ...], paths: Data
         raise FileNotFoundError(msg)
 
     dataset = pl.read_parquet(paths.data_parquet)
-    return dataset.filter(pl.col("source").is_in(_dataset_name_values(dataset_names)))
+    available = sorted(dataset.get_column("source").unique().to_list())
+    missing = [name for name in dataset_names if name not in available]
+    if missing:
+        available_text = ", ".join(available) or "none"
+        msg = (
+            f"Dataset(s) missing from {paths.data_parquet}: {', '.join(missing)} "
+            f"(available: {available_text}); run `python/data.py prepare` to include them"
+        )
+        raise ValueError(msg)
 
-
-def load_raw_dataset(dataset_names: Sequence[DataSetName], paths: DataPaths) -> pl.DataFrame:
-    """Load the raw Parquet dataset and filter by source."""
-    return _load_raw_dataset_cached(tuple(dataset_names), paths)
-
-
-@cache
-def _map_raw_dataset_cached(
-    dataset_names: tuple[DataSetName, ...],
-    paths: DataPaths,
-) -> pl.DataFrame:
-    """Map raw LaTeX labels to Typst characters with Polars."""
-    import polars as pl
-
-    mapped = _load_raw_dataset_cached(dataset_names, paths).with_columns(
-        pl.col("latex_label").replace_strict(get_tex_to_char(), default=None, return_dtype=pl.String).alias("label")
-    )
-    return mapped.filter(pl.col("label").is_not_null() & (pl.col("strokes").list.len() > 0))
+    return dataset.filter(pl.col("source").is_in(tuple(dataset_names)))
 
 
 def map_raw_dataset(
@@ -121,7 +112,14 @@ def map_raw_dataset(
     paths: DataPaths = DEFAULT_DATA_PATHS,
 ) -> pl.DataFrame:
     """Map raw LaTeX labels to Typst characters."""
-    return _map_raw_dataset_cached(tuple(dataset_names), paths)
+    import polars as pl
+
+    from detypify.data.symbols import get_tex_to_char
+
+    mapped = load_raw_dataset(dataset_names, paths).with_columns(
+        pl.col("latex_label").replace_strict(get_tex_to_char(), default=None, return_dtype=pl.String).alias("label")
+    )
+    return mapped.filter(pl.col("label").is_not_null() & (pl.col("strokes").list.len() > 0))
 
 
 def get_dataset_classes(
@@ -249,6 +247,12 @@ def get_rendered_dataset_splits(
 
     _validate_split_ratio(split_ratio)
     mapped = map_raw_dataset(dataset_names, paths=paths)
+    if mapped.is_empty():
+        msg = (
+            f"No usable samples remain after mapping labels for {', '.join(dataset_names)}; "
+            f"check {paths.typst_symbols} or rerun `python/data.py prepare`"
+        )
+        raise ValueError(msg)
 
     # Freeze the sorted character order into compact numeric targets shared by all splits.
     classes: list[str] = mapped.get_column("label").unique().sort().to_list()
