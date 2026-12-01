@@ -27,12 +27,12 @@ cpu = [
   "torchvision",
 ]
 cuda12 = [
-  "torch>=2.6.0 ; sys_platform != 'darwin'",
-  "torchvision ; sys_platform != 'darwin'",
+  "torch>=2.6.0 ; sys_platform == 'linux' or sys_platform == 'win32'",
+  "torchvision ; sys_platform == 'linux' or sys_platform == 'win32'",
 ]
 cuda13 = [
-  "torch>=2.6.0 ; sys_platform != 'darwin'",
-  "torchvision ; sys_platform != 'darwin'",
+  "torch>=2.6.0 ; sys_platform == 'linux' or sys_platform == 'win32'",
+  "torchvision ; sys_platform == 'linux' or sys_platform == 'win32'",
 ]
 rocm = [
   "torch>=2.6.0",
@@ -99,15 +99,15 @@ rocm-sdk-libraries = { index = "pytorch-rocm", marker = "sys_platform == 'linux'
 rocm-sdk-device-gfx1030 = { index = "pytorch-rocm", marker = "sys_platform == 'linux'" }
 torch = [
   { index = "pytorch-cpu", extra = "cpu" },
-  { index = "pytorch-cu12", extra = "cuda12", marker = "platform_system != 'Darwin'" },
-  { index = "pytorch-cu13", extra = "cuda13", marker = "platform_system != 'Darwin'" },
-  { index = "pytorch-rocm", extra = "rocm", marker = "platform_system == 'Linux'" },
+  { index = "pytorch-cu12", extra = "cuda12", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+  { index = "pytorch-cu13", extra = "cuda13", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+  { index = "pytorch-rocm", extra = "rocm", marker = "sys_platform == 'linux'" },
 ]
 torchvision = [
   { index = "pytorch-cpu", extra = "cpu" },
-  { index = "pytorch-cu12", extra = "cuda12", marker = "platform_system != 'Darwin'" },
-  { index = "pytorch-cu13", extra = "cuda13", marker = "platform_system != 'Darwin'" },
-  { index = "pytorch-rocm", extra = "rocm", marker = "platform_system == 'Linux'" },
+  { index = "pytorch-cu12", extra = "cuda12", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+  { index = "pytorch-cu13", extra = "cuda13", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+  { index = "pytorch-rocm", extra = "rocm", marker = "sys_platform == 'linux'" },
 ]
 triton-rocm = [
   { index = "pytorch-rocm", extra = "rocm", marker = "sys_platform == 'linux'" },
