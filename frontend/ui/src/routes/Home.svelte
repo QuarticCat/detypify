@@ -13,11 +13,30 @@
     let candidates: number[] = $state([]);
     let numToShow = $state(5);
 
+    // Measure the whole drawing before normalization can magnify a few pixels of jitter.
+    function hasInferenceSpan(strokes: Strokes): boolean {
+        const minSpan = 3;
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
+        for (const stroke of strokes) {
+            for (const [x, y] of stroke) {
+                minX = Math.min(minX, x);
+                maxX = Math.max(maxX, x);
+                minY = Math.min(minY, y);
+                maxY = Math.max(maxY, y);
+                if (maxX - minX > minSpan || maxY - minY > minSpan) return true;
+            }
+        }
+        return false;
+    }
+
     // Every time stroke changes, reset numToShow and infer candidates.
     $effect(() => {
         numToShow = 5;
 
-        if (strokes.length === 0) {
+        if (!hasInferenceSpan(strokes)) {
             candidates = [];
             return;
         }
